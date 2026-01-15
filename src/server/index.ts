@@ -34,8 +34,8 @@ app.use(
       const ct = req.headers['content-type'];
       return ALL_MEDIA_TYPES.includes(ct as MediaMimeType);
     },
-    // 50MB limit to accommodate video uploads
-    limit: '50mb',
+    // 10MB limit for video/audio uploads
+    limit: '10mb',
   })
 );
 
@@ -256,13 +256,13 @@ router.post<Record<string, never>, UploadResponse | { status: string; message: s
       const mediaCategory = getMediaCategory(contentType);
       const maxSize =
         mediaCategory === 'video'
-          ? 50 * 1024 * 1024
+          ? 10 * 1024 * 1024
           : mediaCategory === 'audio'
-            ? 20 * 1024 * 1024
+            ? 10 * 1024 * 1024
             : 4 * 1024 * 1024;
 
       if (body.length > maxSize) {
-        const sizeLabel = mediaCategory === 'video' ? '50MB' : mediaCategory === 'audio' ? '20MB' : '4MB';
+        const sizeLabel = mediaCategory === 'video' ? '10MB' : mediaCategory === 'audio' ? '10MB' : '4MB';
         res.status(413).json({ status: 'error', message: `File too large. Maximum size is ${sizeLabel}` });
         return;
       }

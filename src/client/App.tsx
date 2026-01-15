@@ -70,11 +70,11 @@ export const App = () => {
         return `Expected ${expectedType} file but got ${detectedType}.`;
       }
 
-      const maxSize = detectedType === 'video' ? 50 * 1024 * 1024 : 
-                      detectedType === 'audio' ? 20 * 1024 * 1024 : 
+      const maxSize = detectedType === 'video' ? 10 * 1024 * 1024 : 
+                      detectedType === 'audio' ? 10 * 1024 * 1024 : 
                       4 * 1024 * 1024;
-      const sizeLabel = detectedType === 'video' ? '50MB' : 
-                        detectedType === 'audio' ? '20MB' : '4MB';
+      const sizeLabel = detectedType === 'video' ? '10MB' : 
+                        detectedType === 'audio' ? '10MB' : '4MB';
       
       if (file.size > maxSize) {
         return `${detectedType.charAt(0).toUpperCase() + detectedType.slice(1)} must be under ${sizeLabel}.`;
