@@ -110,8 +110,16 @@ export const History = () => {
                     <td
                       className={`sticky left-0 ${selectedId === a.mediaId ? 'bg-yellow-50' : 'bg-white/95'} backdrop-blur px-3 py-2 border-b border-gray-100 max-w-3`}
                     >
-                      <div className="h-12 w-12 overflow-hidden rounded bg-gray-100">
-                        <img src={a.mediaUrl} alt={a.mediaId} className="h-12 w-12 object-cover" />
+                      <div className="h-12 w-12 overflow-hidden rounded bg-gray-100 flex items-center justify-center">
+                        {(a.mediaType === 'image' || a.mediaType === 'gif') && (
+                          <img src={a.mediaUrl} alt={a.mediaId} className="h-12 w-12 object-cover" />
+                        )}
+                        {a.mediaType === 'video' && (
+                          <video src={a.mediaUrl} className="h-12 w-12 object-cover" muted />
+                        )}
+                        {a.mediaType === 'audio' && (
+                          <span className="text-2xl">🎵</span>
+                        )}
                       </div>
                     </td>
                     <td className="px-3 py-2 border-b border-gray-100">
