@@ -40,3 +40,8 @@ export type ListUploadsResponse = {
   type: 'listUploads';
   assets: UploadedAsset[];
 };
+
+export type DeleteResponse = {
+  type: 'delete';
+  mediaUrl: string;
+};

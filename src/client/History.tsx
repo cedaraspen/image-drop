@@ -1,10 +1,14 @@
-import type { ListUploadsResponse, UploadedAsset } from '../shared/types/api';
+import type { ListUploadsResponse, UploadedAsset, DeleteResponse } from '../shared/types/api';
+import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const History = () => {
   const [assets, setAssets] = useState<UploadedAsset[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const urlRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimer = useRef<number | null>(null);
@@ -67,6 +71,48 @@ export const History = () => {
       copiedTimer.current = window.setTimeout(() => setCopiedId(null), 1500);
     }
   };
+
+  const handleDeleteClick = (e: React.MouseEvent, asset: UploadedAsset) => {
+    e.stopPropagation(); // Prevent row click from firing
+    setConfirmingDeleteId(asset.mediaId);
+    setDeleteError(null);
+  };
+
+  const handleDeleteCancel = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setConfirmingDeleteId(null);
+  };
+
+  const handleDeleteConfirm = async (e: React.MouseEvent, asset: UploadedAsset) => {
+    e.stopPropagation();
+    setDeletingId(asset.mediaId);
+    setConfirmingDeleteId(null);
+    setDeleteError(null);
+    
+    try {
+      const res = await fetch(`/api/delete-media?mediaUrl=${encodeURIComponent(asset.mediaUrl)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.message || `HTTP ${res.status}`);
+      }
+      const data: DeleteResponse = await res.json();
+      if (data.type === 'delete') {
+        // Remove from local state
+        setAssets((prev) => prev?.filter((a) => a.mediaUrl !== asset.mediaUrl) ?? null);
+        if (selectedId === asset.mediaId) {
+          setSelectedId(null);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to delete', err);
+      setDeleteError(asset.mediaId);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <section className="w-full max-w-screen-sm mx-auto mt-6">
       <div className="flex items-center justify-between">
@@ -98,6 +144,7 @@ export const History = () => {
                   </th>
                   <th className="px-3 py-2 border-b border-gray-200">URL</th>
                   <th className="px-3 py-2 border-b border-gray-200">Date</th>
+                  <th className="px-3 py-2 border-b border-gray-200 w-16"></th>
                 </tr>
               </thead>
               <tbody>
@@ -138,6 +185,42 @@ export const History = () => {
                     </td>
                     <td className="px-3 py-2 border-b border-gray-100 whitespace-nowrap text-gray-600">
                       {formatDate(a.date)}
+                    </td>
+                    <td className="px-3 py-2 border-b border-gray-100">
+                      {confirmingDeleteId === a.mediaId ? (
+                        <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            className="px-2 py-1 text-xs rounded bg-red-500 text-white hover:bg-red-600 transition-colors"
+                            onClick={(e) => void handleDeleteConfirm(e, a)}
+                          >
+                            Yes
+                          </button>
+                          <button
+                            className="px-2 py-1 text-xs rounded bg-gray-200 text-gray-700 hover:bg-gray-300 transition-colors"
+                            onClick={handleDeleteCancel}
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : deleteError === a.mediaId ? (
+                        <div className="flex gap-1 items-center">
+                          <span className="text-xs text-red-600">Failed</span>
+                          <button
+                            className="px-2 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200 transition-colors"
+                            onClick={(e) => handleDeleteClick(e, a)}
+                          >
+                            Retry
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          className="px-2 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200 transition-colors disabled:opacity-50"
+                          onClick={(e) => handleDeleteClick(e, a)}
+                          disabled={deletingId === a.mediaId}
+                        >
+                          {deletingId === a.mediaId ? '…' : '🗑️'}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -2,6 +2,7 @@ import express from 'express';
 import {
   UploadResponse,
   ListUploadsResponse,
+  DeleteResponse,
   UploadedAsset,
   ImageMimeType,
   VideoMimeType,
@@ -99,6 +100,40 @@ router.get<Record<string, never>, ListUploadsResponse | { status: string; messag
     } catch (error) {
       console.error('List uploads error:', error);
       res.status(400).json({ status: 'error', message: 'Failed to fetch uploads' });
+    }
+  }
+);
+
+router.delete<Record<string, never>, DeleteResponse | { status: string; message: string }>(
+  '/api/delete-media',
+  async (req, res): Promise<void> => {
+    try {
+      if (!context.userId) {
+        res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        return;
+      }
+
+      // Get mediaUrl from query parameter (URL encoded)
+      const mediaUrl = req.query.mediaUrl as string | undefined;
+      if (!mediaUrl || typeof mediaUrl !== 'string') {
+        res.status(400).json({ status: 'error', message: 'Missing mediaUrl query parameter' });
+        return;
+      }
+
+      // Check if the asset exists for this user
+      const existing = await redis.hGet(context.userId, mediaUrl);
+      if (!existing) {
+        res.status(404).json({ status: 'error', message: 'Media not found' });
+        return;
+      }
+
+      // Delete from Redis
+      await redis.hDel(context.userId, [mediaUrl]);
+
+      res.json({ type: 'delete', mediaUrl });
+    } catch (error) {
+      console.error('Delete error:', error);
+      res.status(400).json({ status: 'error', message: 'Failed to delete media' });
     }
   }
 );
