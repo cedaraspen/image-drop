@@ -1,10 +1,25 @@
 import express from 'express';
-import { UploadResponse, ListUploadsResponse, UploadedAsset } from '../shared/types/api';
+import {
+  UploadResponse,
+  ListUploadsResponse,
+  DeleteResponse,
+  UploadedAsset,
+  ImageMimeType,
+  VideoMimeType,
+  AudioMimeType,
+  MediaMimeType,
+} from '../shared/types/api';
 import { createServer, context, getServerPort } from '@devvit/web/server';
 import { createPost } from './core/post';
 import { media, redis } from '@devvit/web/server';
 
 const app = express();
+
+// Supported media types
+const IMAGE_TYPES: ImageMimeType[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const VIDEO_TYPES: VideoMimeType[] = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime'];
+const AUDIO_TYPES: AudioMimeType[] = ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/webm', 'audio/mp4'];
+const ALL_MEDIA_TYPES = [...IMAGE_TYPES, ...VIDEO_TYPES, ...AUDIO_TYPES];
 
 // Middleware for JSON body parsing
 app.use(express.json());
@@ -12,16 +27,16 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 // Middleware for plain text body parsing
 app.use(express.text());
-// Middleware for raw binary parsing for image uploads
+// Middleware for raw binary parsing for media uploads
 app.use(
-  // Only parse raw bodies when an image content-type is provided
+  // Only parse raw bodies when a supported content-type is provided
   express.raw({
     type: (req) => {
       const ct = req.headers['content-type'];
-      return ct === 'image/png' || ct === 'image/jpeg' || ct === 'image/gif' || ct === 'image/webp';
+      return ALL_MEDIA_TYPES.includes(ct as MediaMimeType);
     },
-    // Reasonable limit for image uploads in this demo
-    limit: '4mb',
+    // 10MB limit for video/audio uploads
+    limit: '10mb',
   })
 );
 
@@ -89,7 +104,41 @@ router.get<Record<string, never>, ListUploadsResponse | { status: string; messag
   }
 );
 
-// Simple magic number checks to validate image formats
+router.delete<Record<string, never>, DeleteResponse | { status: string; message: string }>(
+  '/api/delete-media',
+  async (req, res): Promise<void> => {
+    try {
+      if (!context.userId) {
+        res.status(401).json({ status: 'error', message: 'Unauthorized' });
+        return;
+      }
+
+      // Get mediaUrl from query parameter (URL encoded)
+      const mediaUrl = req.query.mediaUrl as string | undefined;
+      if (!mediaUrl || typeof mediaUrl !== 'string') {
+        res.status(400).json({ status: 'error', message: 'Missing mediaUrl query parameter' });
+        return;
+      }
+
+      // Check if the asset exists for this user
+      const existing = await redis.hGet(context.userId, mediaUrl);
+      if (!existing) {
+        res.status(404).json({ status: 'error', message: 'Media not found' });
+        return;
+      }
+
+      // Delete from Redis
+      await redis.hDel(context.userId, [mediaUrl]);
+
+      res.json({ type: 'delete', mediaUrl });
+    } catch (error) {
+      console.error('Delete error:', error);
+      res.status(400).json({ status: 'error', message: 'Failed to delete media' });
+    }
+  }
+);
+
+// Simple magic number checks to validate media formats
 const isPng = (buf: Buffer): boolean =>
   buf.length >= 8 &&
   buf[0] === 0x89 &&
@@ -130,6 +179,93 @@ const isWebp = (buf: Buffer): boolean =>
   buf[10] === 0x42 && // B
   buf[11] === 0x50; // P
 
+// Video format magic number checks
+const isMp4 = (buf: Buffer): boolean =>
+  buf.length >= 12 &&
+  // ftyp box at offset 4
+  buf[4] === 0x66 && // f
+  buf[5] === 0x74 && // t
+  buf[6] === 0x79 && // y
+  buf[7] === 0x70; // p
+
+const isWebm = (buf: Buffer): boolean =>
+  buf.length >= 4 &&
+  buf[0] === 0x1a &&
+  buf[1] === 0x45 &&
+  buf[2] === 0xdf &&
+  buf[3] === 0xa3;
+
+const isOggVideo = (buf: Buffer): boolean =>
+  buf.length >= 4 &&
+  buf[0] === 0x4f && // O
+  buf[1] === 0x67 && // g
+  buf[2] === 0x67 && // g
+  buf[3] === 0x53; // S
+
+// Audio format magic number checks
+const isMp3 = (buf: Buffer): boolean =>
+  buf.length >= 3 &&
+  ((buf[0] === 0xff && ((buf[1] ?? 0) & 0xe0) === 0xe0) || // MP3 frame sync
+    (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33)); // ID3 tag
+
+const isWav = (buf: Buffer): boolean =>
+  buf.length >= 12 &&
+  buf[0] === 0x52 && // R
+  buf[1] === 0x49 && // I
+  buf[2] === 0x46 && // F
+  buf[3] === 0x46 && // F
+  buf[8] === 0x57 && // W
+  buf[9] === 0x41 && // A
+  buf[10] === 0x56 && // V
+  buf[11] === 0x45; // E
+
+const isOggAudio = isOggVideo; // Same magic number
+
+const isM4a = isMp4; // Same container format
+
+// Validate media by content type and magic number
+const validateMediaMagic = (buf: Buffer, contentType: MediaMimeType): boolean => {
+  switch (contentType) {
+    case 'image/png':
+      return isPng(buf);
+    case 'image/jpeg':
+      return isJpeg(buf);
+    case 'image/gif':
+      return isGif(buf);
+    case 'image/webp':
+      return isWebp(buf);
+    case 'video/mp4':
+    case 'video/quicktime':
+      return isMp4(buf);
+    case 'video/webm':
+      return isWebm(buf);
+    case 'video/ogg':
+      return isOggVideo(buf);
+    case 'audio/mpeg':
+      return isMp3(buf);
+    case 'audio/wav':
+      return isWav(buf);
+    case 'audio/ogg':
+      return isOggAudio(buf);
+    case 'audio/webm':
+      return isWebm(buf);
+    case 'audio/mp4':
+      return isM4a(buf);
+    default:
+      return false;
+  }
+};
+
+// Get the media type category from content type
+const getMediaCategory = (
+  contentType: MediaMimeType
+): 'image' | 'gif' | 'video' | 'audio' => {
+  if (contentType === 'image/gif') return 'gif';
+  if (IMAGE_TYPES.includes(contentType as ImageMimeType)) return 'image';
+  if (VIDEO_TYPES.includes(contentType as VideoMimeType)) return 'video';
+  return 'audio';
+};
+
 router.post<Record<string, never>, UploadResponse | { status: string; message: string }>(
   '/api/upload-image',
   async (req, res): Promise<void> => {
@@ -139,13 +275,8 @@ router.post<Record<string, never>, UploadResponse | { status: string; message: s
     }
 
     try {
-      const contentType = req.headers['content-type'];
-      if (
-        contentType !== 'image/png' &&
-        contentType !== 'image/jpeg' &&
-        contentType !== 'image/gif' &&
-        contentType !== 'image/webp'
-      ) {
+      const contentType = req.headers['content-type'] as MediaMimeType | undefined;
+      if (!contentType || !ALL_MEDIA_TYPES.includes(contentType)) {
         res.status(415).json({ status: 'error', message: 'Unsupported Content-Type' });
         return;
       }
@@ -156,14 +287,23 @@ router.post<Record<string, never>, UploadResponse | { status: string; message: s
         return;
       }
 
-      const validByMagic =
-        (contentType === 'image/png' && isPng(body)) ||
-        (contentType === 'image/jpeg' && isJpeg(body)) ||
-        (contentType === 'image/gif' && isGif(body)) ||
-        (contentType === 'image/webp' && isWebp(body));
+      // Validate file size based on media type
+      const mediaCategory = getMediaCategory(contentType);
+      const maxSize =
+        mediaCategory === 'video'
+          ? 10 * 1024 * 1024
+          : mediaCategory === 'audio'
+            ? 10 * 1024 * 1024
+            : 4 * 1024 * 1024;
 
-      if (!validByMagic) {
-        res.status(415).json({ status: 'error', message: 'Invalid image format' });
+      if (body.length > maxSize) {
+        const sizeLabel = mediaCategory === 'video' ? '10MB' : mediaCategory === 'audio' ? '10MB' : '4MB';
+        res.status(413).json({ status: 'error', message: `File too large. Maximum size is ${sizeLabel}` });
+        return;
+      }
+
+      if (!validateMediaMagic(body, contentType)) {
+        res.status(415).json({ status: 'error', message: 'Invalid media format' });
         return;
       }
 
@@ -172,19 +312,24 @@ router.post<Record<string, never>, UploadResponse | { status: string; message: s
 
       const baseResponse = {
         type: 'upload' as const,
-        mimeType: contentType as UploadResponse['mimeType'],
+        mimeType: contentType,
         bytes: body.length,
       };
 
-      const mediaType: 'image' | 'gif' | 'video' = contentType === 'image/gif' ? 'gif' : 'image';
+      // Map to Devvit media types
+      const devvitMediaType: 'image' | 'gif' | 'video' =
+        mediaCategory === 'gif' ? 'gif' : mediaCategory === 'video' ? 'video' : 'image';
+
+      // For audio, we store as video type since Devvit doesn't have a dedicated audio type
+      // but track it separately in our asset data
       const dataUrl = `data:${contentType};base64,${body.toString('base64')}`;
       const asset = await media.upload({
-        type: mediaType,
+        type: mediaCategory === 'audio' ? 'video' : devvitMediaType,
         url: dataUrl,
       });
 
-      const assetData = {
-        mediaType: mediaType,
+      const assetData: UploadedAsset = {
+        mediaType: mediaCategory,
         mediaUrl: asset.mediaUrl,
         mediaId: asset.mediaId,
         date: new Date().toISOString(),
@@ -201,7 +346,7 @@ router.post<Record<string, never>, UploadResponse | { status: string; message: s
       }
     } catch (error) {
       console.error('Upload error:', error);
-      res.status(400).json({ status: 'error', message: 'Failed to process image upload' });
+      res.status(400).json({ status: 'error', message: 'Failed to process media upload' });
     }
   }
 );
